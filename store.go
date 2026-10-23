@@ -1,0 +1,222 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type entry struct {
+	value   string
+	expires time.Time
+}
+type Store struct {
+	snapshotPath string
+	mu           sync.Mutex
+	data         map[string]entry
+	now          func() time.Time
+}
+
+func NewStore() *Store { return &Store{data: make(map[string]entry), now: time.Now} }
+
+func (s *Store) get(key string, now time.Time) (entry, bool) {
+	e, ok := s.data[key]
+	if ok && !e.expires.IsZero() && !now.Before(e.expires) {
+		delete(s.data, key)
+		return entry{}, false
+	}
+	return e, ok
+}
+func (s *Store) prune(now time.Time) {
+	for key := range s.data {
+		s.get(key, now)
+	}
+}
+func (s *Store) Sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prune(s.now())
+}
+func parseInteger(value string) (int64, error) {
+	n, err := strconv.ParseInt(value, 10, 64)
+	// Redis accepts canonical decimal strings; "+1" and "01" are not integers.
+	if err == nil && strconv.FormatInt(n, 10) != value {
+		return 0, strconv.ErrSyntax
+	}
+	return n, err
+}
+func expiry(value string, unit time.Duration) (time.Duration, bool) {
+	n, err := parseInteger(value)
+	if err != nil || n <= 0 || n > math.MaxInt64/int64(unit) {
+		return 0, false
+	}
+	return time.Duration(n) * unit, true
+}
+
+// One lock per command makes read/modify/write commands atomic across clients.
+func (s *Store) Execute(args []string) string {
+	if len(args) > 0 && strings.EqualFold(args[0], "SAVE") {
+		if len(args) != 1 {
+			return failure("wrong number of arguments for 'save' command")
+		}
+		if err := s.Save(); err != nil {
+			log.Printf("SAVE failed: %v", err)
+			return failure("snapshot save failed; check server logs")
+		}
+		return simple("OK")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(args) == 0 {
+		return failure("empty command")
+	}
+	now := s.now()
+	cmd := strings.ToUpper(args[0])
+	arity := func() string { return failure("wrong number of arguments for '" + strings.ToLower(cmd) + "' command") }
+	switch cmd {
+	case "PING":
+		if len(args) == 1 {
+			return simple("PONG")
+		}
+		if len(args) == 2 {
+			return bulk(args[1])
+		}
+		return arity()
+	case "ECHO":
+		if len(args) != 2 {
+			return arity()
+		}
+		return bulk(args[1])
+	case "SET":
+		return s.set(args, now)
+	case "MSET":
+		if len(args) < 3 || len(args)%2 != 1 {
+			return arity()
+		}
+		for i := 1; i < len(args); i += 2 {
+			s.data[args[i]] = entry{value: args[i+1]}
+		}
+		return simple("OK")
+	case "MGET":
+		if len(args) < 2 {
+			return arity()
+		}
+		var result strings.Builder
+		fmt.Fprintf(&result, "*%d\r\n", len(args)-1)
+		for _, key := range args[1:] {
+			e, ok := s.get(key, now)
+			if ok {
+				result.WriteString(bulk(e.value))
+			} else {
+				result.WriteString(nullBulk)
+			}
+		}
+		return result.String()
+	case "GET":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		if !ok {
+			return nullBulk
+		}
+		return bulk(e.value)
+	case "DEL", "EXISTS":
+		if len(args) < 2 {
+			return arity()
+		}
+		var n int64
+		for _, key := range args[1:] {
+			if _, ok := s.get(key, now); ok {
+				n++
+				if cmd == "DEL" {
+					delete(s.data, key)
+				}
+			}
+		}
+		return integer(n)
+	case "INCR", "DECR":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		var n int64
+		if ok {
+			var err error
+			n, err = parseInteger(e.value)
+			if err != nil {
+				return failure("value is not an integer or out of range")
+			}
+		}
+		if (cmd == "INCR" && n == math.MaxInt64) || (cmd == "DECR" && n == math.MinInt64) {
+			return failure("increment or decrement would overflow")
+		}
+		if cmd == "INCR" {
+			n++
+		} else {
+			n--
+		}
+		e.value = strconv.FormatInt(n, 10)
+		s.data[args[1]] = e
+		return integer(n)
+	case "EXPIRE":
+		if len(args) != 3 {
+			return arity()
+		}
+		n, err := parseInteger(args[2])
+		if err != nil || n > math.MaxInt64/int64(time.Second) {
+			return failure("value is not an integer or out of range")
+		}
+		e, ok := s.get(args[1], now)
+		if !ok {
+			return integer(0)
+		}
+		if n <= 0 {
+			delete(s.data, args[1])
+		} else {
+			e.expires = now.Add(time.Duration(n) * time.Second)
+			s.data[args[1]] = e
+		}
+		return integer(1)
+	case "TTL", "PTTL":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		if !ok {
+			return integer(-2)
+		}
+		if e.expires.IsZero() {
+			return integer(-1)
+		}
+		remaining := e.expires.Sub(now).Milliseconds()
+		if cmd == "TTL" {
+			remaining = (remaining + 500) / 1000
+		}
+		return integer(remaining)
+	case "PERSIST":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		if !ok || e.expires.IsZero() {
+			return integer(0)
+		}
+		e.expires = time.Time{}
+		s.data[args[1]] = e
+		return integer(1)
+	case "DBSIZE":
+		if len(args) != 1 {
+			return arity()
+		}
+		s.prune(now)
+		return integer(int64(len(s.data)))
+	default:
+		// Do not echo untrusted bytes into a simple RESP error.
+		return failure("unknown command")
+	}
+}

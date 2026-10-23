@@ -1,0 +1,128 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const maxSnapshotBytes = 256 << 20
+
+type snapshotEntry struct {
+	Key     []byte    `json:"key"`
+	Value   []byte    `json:"value"`
+	Expires time.Time `json:"expires"`
+}
+type snapshot struct {
+	Version int             `json:"version"`
+	Entries []snapshotEntry `json:"entries"`
+}
+
+// OpenStore is called before accepting clients. Invalid files are never replaced.
+func OpenStore(path string) (*Store, error) {
+	s := NewStore()
+	s.snapshotPath = path
+	if path == "" {
+		return s, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxSnapshotBytes {
+		return nil, errors.New("snapshot exceeds 256 MiB")
+	}
+	decoder := json.NewDecoder(io.LimitReader(f, maxSnapshotBytes+1))
+	decoder.DisallowUnknownFields()
+	var snap snapshot
+	if err := decoder.Decode(&snap); err != nil {
+		return nil, fmt.Errorf("invalid snapshot: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("trailing snapshot data")
+	}
+	if snap.Version != 1 || snap.Entries == nil {
+		return nil, errors.New("unsupported or incomplete snapshot")
+	}
+	seen := make(map[string]bool, len(snap.Entries))
+	now := s.now()
+	for _, e := range snap.Entries {
+		if e.Key == nil || e.Value == nil {
+			return nil, errors.New("missing key or value")
+		}
+		key := string(e.Key)
+		if seen[key] {
+			return nil, errors.New("duplicate snapshot key")
+		}
+		seen[key] = true
+		if !e.Expires.IsZero() && !now.Before(e.Expires) {
+			continue
+		}
+		s.data[key] = entry{value: string(e.Value), expires: e.Expires}
+	}
+	return s, nil
+}
+
+// Save serializes with mutations and other saves. Snapshotting pauses commands.
+// Write -> fsync -> close -> rename -> directory fsync; failures before rename
+// leave the previous snapshot intact. []byte keeps arbitrary binary keys intact.
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.snapshotPath == "" {
+		return errors.New("persistence is disabled")
+	}
+	s.prune(s.now())
+	snap := snapshot{Version: 1, Entries: make([]snapshotEntry, 0, len(s.data))}
+	for key, e := range s.data {
+		snap.Entries = append(snap.Entries, snapshotEntry{[]byte(key), []byte(e.value), e.expires})
+	}
+	encoded, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	if len(encoded) > maxSnapshotBytes {
+		return errors.New("snapshot exceeds 256 MiB")
+	}
+	dir := filepath.Dir(s.snapshotPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".miniredis-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err := f.Write(encoded); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), s.snapshotPath); err != nil {
+		return err
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
