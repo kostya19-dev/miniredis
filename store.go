@@ -116,13 +116,18 @@ func (s *Store) Execute(args []string) string {
 			}
 		}
 		return result.String()
-	case "GET":
+	case "GETEX":
+		return s.getex(args, now)
+	case "GET", "GETDEL":
 		if len(args) != 2 {
 			return arity()
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
 			return nullBulk
+		}
+		if cmd == "GETDEL" {
+			delete(s.data, args[1])
 		}
 		return bulk(e.value)
 	case "DEL", "EXISTS":
@@ -139,30 +144,8 @@ func (s *Store) Execute(args []string) string {
 			}
 		}
 		return integer(n)
-	case "INCR", "DECR":
-		if len(args) != 2 {
-			return arity()
-		}
-		e, ok := s.get(args[1], now)
-		var n int64
-		if ok {
-			var err error
-			n, err = parseInteger(e.value)
-			if err != nil {
-				return failure("value is not an integer or out of range")
-			}
-		}
-		if (cmd == "INCR" && n == math.MaxInt64) || (cmd == "DECR" && n == math.MinInt64) {
-			return failure("increment or decrement would overflow")
-		}
-		if cmd == "INCR" {
-			n++
-		} else {
-			n--
-		}
-		e.value = strconv.FormatInt(n, 10)
-		s.data[args[1]] = e
-		return integer(n)
+	case "INCR", "DECR", "INCRBY", "DECRBY":
+		return s.increment(args, cmd, now)
 	case "EXPIRE":
 		if len(args) != 3 {
 			return arity()
@@ -193,7 +176,7 @@ func (s *Store) Execute(args []string) string {
 		if e.expires.IsZero() {
 			return integer(-1)
 		}
-		remaining := e.expires.Sub(now).Milliseconds()
+		remaining := e.expires.UnixMilli() - now.UnixMilli()
 		if cmd == "TTL" {
 			remaining = (remaining + 500) / 1000
 		}
