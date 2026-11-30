@@ -18,6 +18,51 @@ func openTestStore(t *testing.T, path string) *Store {
 	}
 	return s
 }
+func TestSaveIfChangedSkipsUnchangedData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.json")
+	s := openTestStore(t, path)
+	now := time.Unix(100, 0)
+	s.now = func() time.Time { return now }
+	requireReply(t, s, simple("OK"), "SET", "key", "value", "EX", "10")
+	if err := s.SaveIfChanged(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveIfChanged(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("unchanged data was written again: %v", err)
+	}
+	requireReply(t, s, integer(6), "APPEND", "key", "!")
+	if err := s.SaveIfChanged(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(10 * time.Second)
+	if err := s.SaveIfChanged(); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded := openTestStore(t, path); len(reloaded.data) != 0 {
+		t.Fatalf("expired key was kept: %v", reloaded.data)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("SAVE must always write: %v", err)
+	}
+}
 func TestSnapshotRoundTripBinaryAndTTL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "snapshot.json")
 	s := openTestStore(t, path)

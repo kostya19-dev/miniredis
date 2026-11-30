@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +83,14 @@ func OpenStore(path string) (*Store, error) {
 // Write -> fsync -> close -> rename -> directory fsync; failures before rename
 // leave the previous snapshot intact. []byte keeps arbitrary binary keys intact.
 func (s *Store) Save() error {
+	return s.save(true)
+}
+
+func (s *Store) SaveIfChanged() error {
+	return s.save(false)
+}
+
+func (s *Store) save(force bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.snapshotPath == "" {
@@ -105,6 +114,10 @@ func (s *Store) Save() error {
 	if len(encoded) > maxSnapshotBytes {
 		return errors.New("snapshot exceeds 256 MiB")
 	}
+	digest := sha256.Sum256(encoded)
+	if !force && s.saved && digest == s.savedDigest {
+		return nil
+	}
 	dir := filepath.Dir(s.snapshotPath)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -127,7 +140,11 @@ func (s *Store) Save() error {
 	if err := os.Rename(f.Name(), s.snapshotPath); err != nil {
 		return err
 	}
-	return syncDir(dir)
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	s.saved, s.savedDigest = true, digest
+	return nil
 }
 
 func syncDir(dir string) error {

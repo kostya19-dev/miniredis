@@ -42,7 +42,7 @@ func run(ctx context.Context, addr, path string, interval time.Duration, maxClie
 			case <-autosaveCtx.Done():
 				return
 			case <-ticker.C:
-				if err := store.Save(); err != nil {
+				if err := store.SaveIfChanged(); err != nil {
 					log.Printf("autosave failed: %v", err)
 				}
 			}

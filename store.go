@@ -21,6 +21,8 @@ type Store struct {
 	mu           sync.Mutex
 	data         map[string]entry
 	now          func() time.Time
+	saved        bool
+	savedDigest  [32]byte
 }
 
 func NewStore() *Store { return &Store{data: make(map[string]entry), now: time.Now} }
