@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 )
 
 const maxArguments = 1024
@@ -13,6 +14,19 @@ const maxRequestBytes = 4 << 20
 
 // Requests are RESP2 arrays of bulk strings. No strings.Fields: values are binary.
 func readCommand(r *bufio.Reader) ([]string, error) {
+	for {
+		prefix, err := r.Peek(1)
+		if err != nil {
+			return nil, err
+		}
+		if prefix[0] == '*' {
+			break
+		}
+		args, err := readInline(r)
+		if err != nil || len(args) > 0 {
+			return args, err
+		}
+	}
 	n, err := readLength(r, '*', maxArguments)
 	if err != nil {
 		return nil, err
@@ -39,6 +53,21 @@ func readCommand(r *bufio.Reader) ([]string, error) {
 			return nil, errors.New("missing CRLF")
 		}
 		args[i] = string(b[:size])
+	}
+	return args, nil
+}
+
+func readInline(r *bufio.Reader) ([]string, error) {
+	line, err := r.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, errors.New("inline command too long")
+	}
+	if err != nil {
+		return nil, err
+	}
+	args := strings.Fields(string(line))
+	if len(args) > maxArguments {
+		return nil, errors.New("too many arguments")
 	}
 	return args, nil
 }

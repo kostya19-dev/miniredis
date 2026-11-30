@@ -167,6 +167,32 @@ func TestTCPFragmentationPipelineAndShutdown(t *testing.T) {
 		t.Fatal("shutdown blocked with an idle client")
 	}
 }
+func TestInlineCommands(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("\r\n  \nSET  key\tvalue\r\nGET key\n" + request("PING") + "ping"))
+	for _, want := range [][]string{{"SET", "key", "value"}, {"GET", "key"}, {"PING"}} {
+		args, err := readCommand(r)
+		if err != nil || strings.Join(args, " ") != strings.Join(want, " ") {
+			t.Fatalf("got %q %v, want %q", args, err, want)
+		}
+	}
+	if args, err := readCommand(r); err != io.EOF {
+		t.Fatalf("unterminated line: %q %v", args, err)
+	}
+	long := strings.Repeat("a", 5000) + "\n"
+	if _, err := readCommand(bufio.NewReader(strings.NewReader(long))); err == nil {
+		t.Fatal("accepted oversized inline command")
+	}
+	server, client := net.Pipe()
+	defer client.Close()
+	go handle(server, NewStore())
+	client.SetDeadline(time.Now().Add(3 * time.Second))
+	io.WriteString(client, "SET greeting hello\r\nGET greeting\r\n")
+	want := simple("OK") + bulk("hello")
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(client, got); err != nil || string(got) != want {
+		t.Fatalf("%q %v", got, err)
+	}
+}
 func TestProtocolErrorClosesConnection(t *testing.T) {
 	server, client := net.Pipe()
 	defer client.Close()
