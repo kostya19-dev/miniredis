@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const maxValueBytes = 64 << 20
+
 type entry struct {
 	value   string
 	expires time.Time
@@ -146,12 +148,36 @@ func (s *Store) Execute(args []string) string {
 		return integer(n)
 	case "INCR", "DECR", "INCRBY", "DECRBY":
 		return s.increment(args, cmd, now)
-	case "EXPIRE":
+	case "STRLEN":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		if !ok {
+			return integer(0)
+		}
+		return integer(int64(len(e.value)))
+	case "APPEND":
 		if len(args) != 3 {
 			return arity()
 		}
+		e, _ := s.get(args[1], now)
+		if len(e.value)+len(args[2]) > maxValueBytes {
+			return failure("string exceeds maximum allowed size")
+		}
+		e.value += args[2]
+		s.data[args[1]] = e
+		return integer(int64(len(e.value)))
+	case "EXPIRE", "PEXPIRE":
+		if len(args) != 3 {
+			return arity()
+		}
+		unit := time.Second
+		if cmd == "PEXPIRE" {
+			unit = time.Millisecond
+		}
 		n, err := parseInteger(args[2])
-		if err != nil || n > math.MaxInt64/int64(time.Second) {
+		if err != nil || n > math.MaxInt64/int64(unit) {
 			return failure("value is not an integer or out of range")
 		}
 		e, ok := s.get(args[1], now)
@@ -161,7 +187,7 @@ func (s *Store) Execute(args []string) string {
 		if n <= 0 {
 			delete(s.data, args[1])
 		} else {
-			e.expires = now.Add(time.Duration(n) * time.Second)
+			e.expires = now.Add(time.Duration(n) * unit)
 			s.data[args[1]] = e
 		}
 		return integer(1)

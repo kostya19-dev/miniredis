@@ -48,6 +48,35 @@ func TestMultiCommands(t *testing.T) {
 		}
 	}
 }
+func TestStrlenAppendAndPexpire(t *testing.T) {
+	s := NewStore()
+	now := time.Unix(100, 0)
+	s.now = func() time.Time { return now }
+	requireReply(t, s, integer(0), "STRLEN", "key")
+	requireReply(t, s, integer(3), "APPEND", "key", "abc")
+	requireReply(t, s, integer(1), "PEXPIRE", "key", "1500")
+	requireReply(t, s, integer(6), "APPEND", "key", "雪")
+	requireReply(t, s, integer(6), "STRLEN", "key")
+	requireReply(t, s, bulk("abc雪"), "GET", "key")
+	requireReply(t, s, integer(1500), "PTTL", "key")
+	requireReply(t, s, integer(0), "PEXPIRE", "missing", "10")
+	now = now.Add(1500 * time.Millisecond)
+	requireReply(t, s, integer(0), "STRLEN", "key")
+	requireReply(t, s, integer(1), "APPEND", "key", "x")
+	requireReply(t, s, integer(-1), "PTTL", "key")
+	requireReply(t, s, integer(1), "PEXPIRE", "key", "0")
+	requireReply(t, s, integer(-2), "PTTL", "key")
+	requireReply(t, s, simple("OK"), "SET", "big", strings.Repeat("a", maxValueBytes))
+	if got := s.Execute([]string{"APPEND", "big", "b"}); !strings.HasPrefix(got, "-ERR") {
+		t.Fatal(got)
+	}
+	requireReply(t, s, integer(maxValueBytes), "STRLEN", "big")
+	for _, args := range [][]string{{"STRLEN"}, {"APPEND", "key"}, {"PEXPIRE", "key"}, {"PEXPIRE", "key", "1.5"}} {
+		if got := s.Execute(args); !strings.HasPrefix(got, "-ERR") {
+			t.Fatalf("%q: %q", args, got)
+		}
+	}
+}
 func TestOnlyOneNXWinner(t *testing.T) {
 	s := NewStore()
 	winners := make(chan string, 32)
