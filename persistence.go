@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"time"
 )
 
@@ -87,7 +89,13 @@ func (s *Store) Save() error {
 	}
 	s.prune(s.now())
 	snap := snapshot{Version: 1, Entries: make([]snapshotEntry, 0, len(s.data))}
-	for key, e := range s.data {
+	keys := make([]string, 0, len(s.data))
+	for key := range s.data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		e := s.data[key]
 		snap.Entries = append(snap.Entries, snapshotEntry{[]byte(key), []byte(e.value), e.expires})
 	}
 	encoded, err := json.Marshal(snap)
@@ -118,6 +126,13 @@ func (s *Store) Save() error {
 	}
 	if err := os.Rename(f.Name(), s.snapshotPath); err != nil {
 		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	directory, err := os.Open(dir)
 	if err != nil {

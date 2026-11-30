@@ -154,3 +154,38 @@ func TestPersistenceDisabled(t *testing.T) {
 		t.Fatal("SAVE must report disabled persistence")
 	}
 }
+
+func TestSnapshotStableOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.json")
+	s := openTestStore(t, path)
+	keys := []string{"", "a", "b", "雪", "\xff"}
+	for i := len(keys) - 1; i >= 0; i-- {
+		requireReply(t, s, simple("OK"), "SET", keys[i], "value")
+	}
+	var previous string
+	for attempt := 0; attempt < 5; attempt++ {
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snap snapshot
+		if err := json.Unmarshal(data, &snap); err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Entries) != len(keys) {
+			t.Fatalf("got %d entries, want %d", len(snap.Entries), len(keys))
+		}
+		for i, entry := range snap.Entries {
+			if string(entry.Key) != keys[i] {
+				t.Fatalf("entry %d: got key %q, want %q", i, entry.Key, keys[i])
+			}
+		}
+		if attempt > 0 && string(data) != previous {
+			t.Fatal("unchanged store produced a different snapshot")
+		}
+		previous = string(data)
+	}
+}

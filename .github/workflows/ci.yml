@@ -4,7 +4,14 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -12,9 +19,13 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      - run: sudo apt-get update && sudo apt-get install -y redis-tools
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y redis-tools
       - name: Форматирование
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race -count=1 ./...
-      - run: go build -o /tmp/miniredis .
+      - if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...
+      - if: runner.os == 'Windows'
+        run: go test -count=1 ./...
+      - run: go build -o "${RUNNER_TEMP}/miniredis${{ runner.os == 'Windows' && '.exe' || '' }}" .
