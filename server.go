@@ -12,6 +12,14 @@ import (
 
 // Serve owns the listener and closes active connections when ctx is cancelled.
 func Serve(ctx context.Context, listener net.Listener, store *Store) error {
+	return ServeLimit(ctx, listener, store, 0)
+}
+
+func ServeLimit(ctx context.Context, listener net.Listener, store *Store, maxClients int) error {
+	var slots chan struct{}
+	if maxClients > 0 {
+		slots = make(chan struct{}, maxClients)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -40,9 +48,22 @@ func Serve(ctx context.Context, listener net.Listener, store *Store) error {
 			}
 			return err
 		}
+		if slots != nil {
+			select {
+			case slots <- struct{}{}:
+			default:
+				conn.SetWriteDeadline(time.Now().Add(time.Second))
+				io.WriteString(conn, failure("max number of clients reached"))
+				conn.Close()
+				continue
+			}
+		}
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
+			if slots != nil {
+				defer func() { <-slots }()
+			}
 			done := make(chan struct{})
 			watcherDone := make(chan struct{})
 			go func() {

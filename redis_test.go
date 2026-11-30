@@ -193,6 +193,61 @@ func TestInlineCommands(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 }
+func TestMaxClients(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeLimit(ctx, listener, NewStore(), 1) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	addr := listener.Addr().String()
+	ping := func(conn net.Conn) string {
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		io.WriteString(conn, request("PING"))
+		reply, _ := bufio.NewReader(conn).ReadString('\n')
+		return reply
+	}
+	first, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ping(first); got != simple("PONG") {
+		t.Fatalf("first client: %q", got)
+	}
+	second, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.SetDeadline(time.Now().Add(3 * time.Second))
+	if got, err := io.ReadAll(second); string(got) != failure("max number of clients reached") {
+		t.Fatalf("second client: %q %v", got, err)
+	}
+	second.Close()
+	first.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		third, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ping(third)
+		third.Close()
+		if got == simple("PONG") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slot was not released: %q", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 func TestProtocolErrorClosesConnection(t *testing.T) {
 	server, client := net.Pipe()
 	defer client.Close()
