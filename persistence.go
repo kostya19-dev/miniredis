@@ -116,7 +116,17 @@ func (s *Store) save(force bool) error {
 	}
 	digest := sha256.Sum256(encoded)
 	if !force && s.saved && digest == s.savedDigest {
-		return nil
+		// Unchanged memory is only safe to skip while its snapshot still exists.
+		info, err := os.Stat(s.snapshotPath)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				return errors.New("snapshot path is not a regular file")
+			}
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	dir := filepath.Dir(s.snapshotPath)
 	if err := os.MkdirAll(dir, 0700); err != nil {

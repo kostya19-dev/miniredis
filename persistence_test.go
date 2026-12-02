@@ -27,14 +27,20 @@ func TestSaveIfChangedSkipsUnchangedData(t *testing.T) {
 	if err := s.SaveIfChanged(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(path); err != nil {
+	// Detect rewrites without deleting the snapshot or relying on sleeps.
+	old := time.Unix(1, 0)
+	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveIfChanged(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("unchanged data was written again: %v", err)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(old) {
+		t.Fatal("unchanged data was written again")
 	}
 	requireReply(t, s, integer(6), "APPEND", "key", "!")
 	if err := s.SaveIfChanged(); err != nil {
