@@ -221,6 +221,8 @@ func (s *Store) Execute(args []string) string {
 			s.data[args[1]] = e
 		}
 		return integer(1)
+	case "EXPIREAT", "PEXPIREAT":
+		return s.expireAt(args, cmd, now)
 	case "TTL", "PTTL":
 		if len(args) != 2 {
 			return arity()
