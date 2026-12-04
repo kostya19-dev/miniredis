@@ -1,10 +1,12 @@
-package main
+package store
 
 import (
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 func (s *Store) keys(pattern string, now time.Time) string {
@@ -19,7 +21,7 @@ func (s *Store) keys(pattern string, now time.Time) string {
 	var reply strings.Builder
 	fmt.Fprintf(&reply, "*%d\r\n", len(matched))
 	for _, key := range matched {
-		reply.WriteString(bulk(key))
+		reply.WriteString(resp.Bulk(key))
 	}
 	return reply.String()
 }

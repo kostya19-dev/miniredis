@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"encoding/json"
@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 func openTestStore(t *testing.T, path string) *Store {
@@ -23,7 +25,7 @@ func TestSaveIfChangedSkipsUnchangedData(t *testing.T) {
 	s := openTestStore(t, path)
 	now := time.Unix(100, 0)
 	s.now = func() time.Time { return now }
-	requireReply(t, s, simple("OK"), "SET", "key", "value", "EX", "10")
+	requireReply(t, s, resp.Simple("OK"), "SET", "key", "value", "EX", "10")
 	if err := s.SaveIfChanged(); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +44,7 @@ func TestSaveIfChangedSkipsUnchangedData(t *testing.T) {
 	if !info.ModTime().Equal(old) {
 		t.Fatal("unchanged data was written again")
 	}
-	requireReply(t, s, integer(6), "APPEND", "key", "!")
+	requireReply(t, s, resp.Integer(6), "APPEND", "key", "!")
 	if err := s.SaveIfChanged(); err != nil {
 		t.Fatal(err)
 	}
@@ -73,13 +75,13 @@ func TestSnapshotRoundTripBinaryAndTTL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "snapshot.json")
 	s := openTestStore(t, path)
 	key, value := "\xff\x00key", "\xfe\r\n雪"
-	requireReply(t, s, simple("OK"), "MSET", key, value, "", "")
-	requireReply(t, s, simple("OK"), "SET", "session", "ok", "EX", "120")
+	requireReply(t, s, resp.Simple("OK"), "MSET", key, value, "", "")
+	requireReply(t, s, resp.Simple("OK"), "SET", "session", "ok", "EX", "120")
 	originalExpiry := s.data["session"].expires
-	requireReply(t, s, simple("OK"), "SAVE")
+	requireReply(t, s, resp.Simple("OK"), "SAVE")
 	restored := openTestStore(t, path)
-	requireReply(t, restored, bulk(value), "GET", key)
-	requireReply(t, restored, bulk(""), "GET", "")
+	requireReply(t, restored, resp.Bulk(value), "GET", key)
+	requireReply(t, restored, resp.Bulk(""), "GET", "")
 	if !restored.data["session"].expires.Equal(originalExpiry) {
 		t.Fatal("expiration changed on restart")
 	}
@@ -105,8 +107,8 @@ func TestSnapshotRoundTripBinaryAndTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored = openTestStore(t, path)
-	requireReply(t, restored, nullBulk, "GET", "session")
-	requireReply(t, restored, integer(2), "DBSIZE")
+	requireReply(t, restored, resp.NullBulk, "GET", "session")
+	requireReply(t, restored, resp.Integer(2), "DBSIZE")
 }
 func TestEmptySnapshotAndExpiredKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshot.json")
@@ -119,7 +121,7 @@ func TestEmptySnapshotAndExpiredKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := openTestStore(t, path)
-	requireReply(t, restored, integer(0), "DBSIZE")
+	requireReply(t, restored, resp.Integer(0), "DBSIZE")
 }
 func TestInvalidSnapshotsRejectedWithoutModification(t *testing.T) {
 	for _, data := range []string{
@@ -168,8 +170,8 @@ func TestSaveFailureKeepsPreviousSnapshot(t *testing.T) {
 	if err != nil || string(after) != string(previous) {
 		t.Fatal("previous snapshot changed")
 	}
-	requireReply(t, openTestStore(t, path), bulk("old"), "GET", "x")
-	requireReply(t, s, bulk("new"), "GET", "x")
+	requireReply(t, openTestStore(t, path), resp.Bulk("old"), "GET", "x")
+	requireReply(t, s, resp.Bulk("new"), "GET", "x")
 }
 func TestConcurrentSavesAndAtomicMSET(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshot.json")
@@ -211,7 +213,7 @@ func TestSnapshotStableOrder(t *testing.T) {
 	s := openTestStore(t, path)
 	keys := []string{"", "a", "b", "雪", "\xff"}
 	for i := len(keys) - 1; i >= 0; i-- {
-		requireReply(t, s, simple("OK"), "SET", keys[i], "value")
+		requireReply(t, s, resp.Simple("OK"), "SET", keys[i], "value")
 	}
 	var previous string
 	for attempt := 0; attempt < 5; attempt++ {

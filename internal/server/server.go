@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bufio"
@@ -8,14 +8,17 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"miniredis/internal/resp"
+	"miniredis/internal/store"
 )
 
 // Serve owns the listener and closes active connections when ctx is cancelled.
-func Serve(ctx context.Context, listener net.Listener, store *Store) error {
-	return ServeLimit(ctx, listener, store, 0)
+func Serve(ctx context.Context, listener net.Listener, db *store.Store) error {
+	return ServeLimit(ctx, listener, db, 0)
 }
 
-func ServeLimit(ctx context.Context, listener net.Listener, store *Store, maxClients int) error {
+func ServeLimit(ctx context.Context, listener net.Listener, db *store.Store, maxClients int) error {
 	var slots chan struct{}
 	if maxClients > 0 {
 		slots = make(chan struct{}, maxClients)
@@ -36,7 +39,7 @@ func ServeLimit(ctx context.Context, listener net.Listener, store *Store, maxCli
 				listener.Close()
 				return
 			case <-ticker.C:
-				store.Sweep()
+				db.Sweep()
 			}
 		}
 	}()
@@ -53,7 +56,7 @@ func ServeLimit(ctx context.Context, listener net.Listener, store *Store, maxCli
 			case slots <- struct{}{}:
 			default:
 				conn.SetWriteDeadline(time.Now().Add(time.Second))
-				io.WriteString(conn, failure("max number of clients reached"))
+				io.WriteString(conn, resp.Error("max number of clients reached"))
 				conn.Close()
 				continue
 			}
@@ -74,27 +77,27 @@ func ServeLimit(ctx context.Context, listener net.Listener, store *Store, maxCli
 				case <-done:
 				}
 			}()
-			handle(conn, store)
+			handle(conn, db)
 			close(done)
 			<-watcherDone
 		}()
 	}
 }
 
-func handle(conn net.Conn, store *Store) {
+func handle(conn net.Conn, db *store.Store) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 	for {
 		conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
-		args, err := readCommand(reader)
+		args, err := resp.ReadCommand(reader)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				io.WriteString(conn, failure("protocol error"))
+				io.WriteString(conn, resp.Error("protocol error"))
 			}
 			return
 		}
-		reply := store.Execute(args)
+		reply := db.Execute(args)
 		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if _, err := io.WriteString(conn, reply); err != nil {
 			return

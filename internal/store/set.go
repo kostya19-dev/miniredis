@@ -1,14 +1,16 @@
-package main
+package store
 
 import (
 	"strings"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 // Called under the store lock. Validate all options before touching the key.
 func (s *Store) set(args []string, now time.Time) string {
 	if len(args) < 3 {
-		return failure("wrong number of arguments for 'set' command")
+		return resp.Error("wrong number of arguments for 'set' command")
 	}
 	condition := ""
 	hasExpiry, keepTTL := false, false
@@ -18,17 +20,17 @@ func (s *Store) set(args []string, now time.Time) string {
 		switch option {
 		case "NX", "XX":
 			if condition != "" {
-				return failure("syntax error")
+				return resp.Error("syntax error")
 			}
 			condition = option
 		case "KEEPTTL":
 			if keepTTL || hasExpiry {
-				return failure("syntax error")
+				return resp.Error("syntax error")
 			}
 			keepTTL = true
 		case "EX", "PX":
 			if hasExpiry || keepTTL || i+1 >= len(args) {
-				return failure("syntax error")
+				return resp.Error("syntax error")
 			}
 			i++
 			unit := time.Second
@@ -38,16 +40,16 @@ func (s *Store) set(args []string, now time.Time) string {
 			var ok bool
 			duration, ok = expiry(args[i], unit)
 			if !ok {
-				return failure("invalid expire time in 'set' command")
+				return resp.Error("invalid expire time in 'set' command")
 			}
 			hasExpiry = true
 		default:
-			return failure("syntax error")
+			return resp.Error("syntax error")
 		}
 	}
 	previous, exists := s.get(args[1], now)
 	if (condition == "NX" && exists) || (condition == "XX" && !exists) {
-		return nullBulk
+		return resp.NullBulk
 	}
 	e := entry{value: args[2]}
 	if keepTTL {
@@ -57,5 +59,5 @@ func (s *Store) set(args []string, now time.Time) string {
 		e.expires = now.Add(duration)
 	}
 	s.data[args[1]] = e
-	return simple("OK")
+	return resp.Simple("OK")
 }

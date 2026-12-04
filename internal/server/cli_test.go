@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"miniredis/internal/store"
 )
 
 func TestRedisCLI(t *testing.T) {
@@ -20,7 +22,7 @@ func TestRedisCLI(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, listener, NewStore()) }()
+	go func() { done <- Serve(ctx, listener, store.NewStore()) }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil {

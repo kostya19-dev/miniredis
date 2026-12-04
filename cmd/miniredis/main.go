@@ -11,6 +11,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"miniredis/internal/server"
+	"miniredis/internal/store"
 )
 
 func run(ctx context.Context, addr, path string, interval time.Duration, maxClients int) error {
@@ -20,7 +23,7 @@ func run(ctx context.Context, addr, path string, interval time.Duration, maxClie
 	if maxClients < 0 {
 		return errors.New("max-clients must not be negative")
 	}
-	store, err := OpenStore(path)
+	db, err := store.OpenStore(path)
 	if err != nil {
 		return fmt.Errorf("load snapshot: %w", err)
 	}
@@ -42,18 +45,18 @@ func run(ctx context.Context, addr, path string, interval time.Duration, maxClie
 			case <-autosaveCtx.Done():
 				return
 			case <-ticker.C:
-				if err := store.SaveIfChanged(); err != nil {
+				if err := db.SaveIfChanged(); err != nil {
 					log.Printf("autosave failed: %v", err)
 				}
 			}
 		}
 	}()
 	log.Printf("MiniRedis listening on %s (snapshot: %q)", listener.Addr(), path)
-	serveErr := ServeLimit(ctx, listener, store, maxClients)
+	serveErr := server.ServeLimit(ctx, listener, db, maxClients)
 	cancel()
 	<-finished
 	if path != "" {
-		if err := store.Save(); err != nil {
+		if err := db.Save(); err != nil {
 			return errors.Join(serveErr, fmt.Errorf("final save: %w", err))
 		}
 	}

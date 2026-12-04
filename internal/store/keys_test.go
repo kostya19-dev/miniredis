@@ -1,8 +1,10 @@
-package main
+package store
 
 import (
 	"testing"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 func TestGlobMatch(t *testing.T) {
@@ -38,12 +40,12 @@ func TestKeys(t *testing.T) {
 	now := time.Unix(100, 0)
 	s.now = func() time.Time { return now }
 	requireReply(t, s, "*0\r\n", "KEYS", "*")
-	requireReply(t, s, simple("OK"), "MSET", "user:2", "b", "user:1", "a", "order:1", "c")
-	requireReply(t, s, simple("OK"), "SET", "user:3", "d", "PX", "10")
-	requireReply(t, s, "*3\r\n"+bulk("user:1")+bulk("user:2")+bulk("user:3"), "KEYS", "user:*")
+	requireReply(t, s, resp.Simple("OK"), "MSET", "user:2", "b", "user:1", "a", "order:1", "c")
+	requireReply(t, s, resp.Simple("OK"), "SET", "user:3", "d", "PX", "10")
+	requireReply(t, s, "*3\r\n"+resp.Bulk("user:1")+resp.Bulk("user:2")+resp.Bulk("user:3"), "KEYS", "user:*")
 	now = now.Add(time.Second)
-	requireReply(t, s, "*2\r\n"+bulk("user:1")+bulk("user:2"), "KEYS", "user:?")
-	requireReply(t, s, "*1\r\n"+bulk("order:1"), "KEYS", "o*")
-	requireReply(t, s, integer(3), "DBSIZE")
-	requireReply(t, s, failure("wrong number of arguments for 'keys' command"), "KEYS")
+	requireReply(t, s, "*2\r\n"+resp.Bulk("user:1")+resp.Bulk("user:2"), "KEYS", "user:?")
+	requireReply(t, s, "*1\r\n"+resp.Bulk("order:1"), "KEYS", "o*")
+	requireReply(t, s, resp.Integer(3), "DBSIZE")
+	requireReply(t, s, resp.Error("wrong number of arguments for 'keys' command"), "KEYS")
 }

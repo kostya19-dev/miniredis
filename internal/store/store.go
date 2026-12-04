@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 const maxValueBytes = 64 << 20
@@ -65,36 +67,38 @@ func expiry(value string, unit time.Duration) (time.Duration, bool) {
 func (s *Store) Execute(args []string) string {
 	if len(args) > 0 && strings.EqualFold(args[0], "SAVE") {
 		if len(args) != 1 {
-			return failure("wrong number of arguments for 'save' command")
+			return resp.Error("wrong number of arguments for 'save' command")
 		}
 		if err := s.Save(); err != nil {
 			log.Printf("SAVE failed: %v", err)
-			return failure("snapshot save failed; check server logs")
+			return resp.Error("snapshot save failed; check server logs")
 		}
-		return simple("OK")
+		return resp.Simple("OK")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(args) == 0 {
-		return failure("empty command")
+		return resp.Error("empty command")
 	}
 	now := s.now()
 	cmd := strings.ToUpper(args[0])
-	arity := func() string { return failure("wrong number of arguments for '" + strings.ToLower(cmd) + "' command") }
+	arity := func() string {
+		return resp.Error("wrong number of arguments for '" + strings.ToLower(cmd) + "' command")
+	}
 	switch cmd {
 	case "PING":
 		if len(args) == 1 {
-			return simple("PONG")
+			return resp.Simple("PONG")
 		}
 		if len(args) == 2 {
-			return bulk(args[1])
+			return resp.Bulk(args[1])
 		}
 		return arity()
 	case "ECHO":
 		if len(args) != 2 {
 			return arity()
 		}
-		return bulk(args[1])
+		return resp.Bulk(args[1])
 	case "SET":
 		return s.set(args, now)
 	case "SETEX", "PSETEX":
@@ -104,10 +108,10 @@ func (s *Store) Execute(args []string) string {
 			return arity()
 		}
 		if _, ok := s.get(args[1], now); ok {
-			return integer(0)
+			return resp.Integer(0)
 		}
 		s.data[args[1]] = entry{value: args[2]}
-		return integer(1)
+		return resp.Integer(1)
 	case "MSET":
 		if len(args) < 3 || len(args)%2 != 1 {
 			return arity()
@@ -115,20 +119,20 @@ func (s *Store) Execute(args []string) string {
 		for i := 1; i < len(args); i += 2 {
 			s.data[args[i]] = entry{value: args[i+1]}
 		}
-		return simple("OK")
+		return resp.Simple("OK")
 	case "MSETNX":
 		if len(args) < 3 || len(args)%2 != 1 {
 			return arity()
 		}
 		for i := 1; i < len(args); i += 2 {
 			if _, ok := s.get(args[i], now); ok {
-				return integer(0)
+				return resp.Integer(0)
 			}
 		}
 		for i := 1; i < len(args); i += 2 {
 			s.data[args[i]] = entry{value: args[i+1]}
 		}
-		return integer(1)
+		return resp.Integer(1)
 	case "MGET":
 		if len(args) < 2 {
 			return arity()
@@ -138,9 +142,9 @@ func (s *Store) Execute(args []string) string {
 		for _, key := range args[1:] {
 			e, ok := s.get(key, now)
 			if ok {
-				result.WriteString(bulk(e.value))
+				result.WriteString(resp.Bulk(e.value))
 			} else {
-				result.WriteString(nullBulk)
+				result.WriteString(resp.NullBulk)
 			}
 		}
 		return result.String()
@@ -152,12 +156,12 @@ func (s *Store) Execute(args []string) string {
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
-			return nullBulk
+			return resp.NullBulk
 		}
 		if cmd == "GETDEL" {
 			delete(s.data, args[1])
 		}
-		return bulk(e.value)
+		return resp.Bulk(e.value)
 	case "DEL", "UNLINK", "EXISTS":
 		if len(args) < 2 {
 			return arity()
@@ -171,7 +175,7 @@ func (s *Store) Execute(args []string) string {
 				}
 			}
 		}
-		return integer(n)
+		return resp.Integer(n)
 	case "INCR", "DECR", "INCRBY", "DECRBY":
 		return s.increment(args, cmd, now)
 	case "RENAME", "RENAMENX":
@@ -180,36 +184,36 @@ func (s *Store) Execute(args []string) string {
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
-			return failure("no such key")
+			return resp.Error("no such key")
 		}
 		if cmd == "RENAMENX" {
 			if _, taken := s.get(args[2], now); taken {
-				return integer(0)
+				return resp.Integer(0)
 			}
 		}
 		delete(s.data, args[1])
 		s.data[args[2]] = e
 		if cmd == "RENAMENX" {
-			return integer(1)
+			return resp.Integer(1)
 		}
-		return simple("OK")
+		return resp.Simple("OK")
 	case "TYPE":
 		if len(args) != 2 {
 			return arity()
 		}
 		if _, ok := s.get(args[1], now); ok {
-			return simple("string")
+			return resp.Simple("string")
 		}
-		return simple("none")
+		return resp.Simple("none")
 	case "STRLEN":
 		if len(args) != 2 {
 			return arity()
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
-			return integer(0)
+			return resp.Integer(0)
 		}
-		return integer(int64(len(e.value)))
+		return resp.Integer(int64(len(e.value)))
 	case "GETRANGE":
 		return s.getrange(args, now)
 	case "SETRANGE":
@@ -220,11 +224,11 @@ func (s *Store) Execute(args []string) string {
 		}
 		e, _ := s.get(args[1], now)
 		if len(e.value)+len(args[2]) > maxValueBytes {
-			return failure("string exceeds maximum allowed size")
+			return resp.Error("string exceeds maximum allowed size")
 		}
 		e.value += args[2]
 		s.data[args[1]] = e
-		return integer(int64(len(e.value)))
+		return resp.Integer(int64(len(e.value)))
 	case "EXPIRE", "PEXPIRE":
 		if len(args) != 3 {
 			return arity()
@@ -235,11 +239,11 @@ func (s *Store) Execute(args []string) string {
 		}
 		n, err := parseInteger(args[2])
 		if err != nil || n > math.MaxInt64/int64(unit) {
-			return failure("value is not an integer or out of range")
+			return resp.Error("value is not an integer or out of range")
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
-			return integer(0)
+			return resp.Integer(0)
 		}
 		if n <= 0 {
 			delete(s.data, args[1])
@@ -247,7 +251,7 @@ func (s *Store) Execute(args []string) string {
 			e.expires = now.Add(time.Duration(n) * unit)
 			s.data[args[1]] = e
 		}
-		return integer(1)
+		return resp.Integer(1)
 	case "EXPIREAT", "PEXPIREAT":
 		return s.expireAt(args, cmd, now)
 	case "TTL", "PTTL":
@@ -256,16 +260,16 @@ func (s *Store) Execute(args []string) string {
 		}
 		e, ok := s.get(args[1], now)
 		if !ok {
-			return integer(-2)
+			return resp.Integer(-2)
 		}
 		if e.expires.IsZero() {
-			return integer(-1)
+			return resp.Integer(-1)
 		}
 		remaining := e.expires.UnixMilli() - now.UnixMilli()
 		if cmd == "TTL" {
 			remaining = (remaining + 500) / 1000
 		}
-		return integer(remaining)
+		return resp.Integer(remaining)
 	case "EXPIRETIME", "PEXPIRETIME":
 		if len(args) != 2 {
 			return arity()
@@ -273,24 +277,24 @@ func (s *Store) Execute(args []string) string {
 		e, ok := s.get(args[1], now)
 		switch {
 		case !ok:
-			return integer(-2)
+			return resp.Integer(-2)
 		case e.expires.IsZero():
-			return integer(-1)
+			return resp.Integer(-1)
 		case cmd == "EXPIRETIME":
-			return integer(e.expires.Unix())
+			return resp.Integer(e.expires.Unix())
 		}
-		return integer(e.expires.UnixMilli())
+		return resp.Integer(e.expires.UnixMilli())
 	case "PERSIST":
 		if len(args) != 2 {
 			return arity()
 		}
 		e, ok := s.get(args[1], now)
 		if !ok || e.expires.IsZero() {
-			return integer(0)
+			return resp.Integer(0)
 		}
 		e.expires = time.Time{}
 		s.data[args[1]] = e
-		return integer(1)
+		return resp.Integer(1)
 	case "KEYS":
 		if len(args) != 2 {
 			return arity()
@@ -298,18 +302,18 @@ func (s *Store) Execute(args []string) string {
 		return s.keys(args[1], now)
 	case "FLUSHDB", "FLUSHALL":
 		if len(args) > 2 || len(args) == 2 && !strings.EqualFold(args[1], "SYNC") && !strings.EqualFold(args[1], "ASYNC") {
-			return failure("syntax error")
+			return resp.Error("syntax error")
 		}
 		clear(s.data)
-		return simple("OK")
+		return resp.Simple("OK")
 	case "DBSIZE":
 		if len(args) != 1 {
 			return arity()
 		}
 		s.prune(now)
-		return integer(int64(len(s.data)))
+		return resp.Integer(int64(len(s.data)))
 	default:
 		// Do not echo untrusted bytes into a simple RESP error.
-		return failure("unknown command")
+		return resp.Error("unknown command")
 	}
 }

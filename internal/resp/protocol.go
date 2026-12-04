@@ -1,4 +1,4 @@
-package main
+package resp
 
 import (
 	"bufio"
@@ -12,7 +12,7 @@ const maxArguments = 1024
 const maxRequestBytes = 4 << 20
 
 // Requests may be RESP2 arrays of binary bulk strings or inline commands.
-func readCommand(r *bufio.Reader) ([]string, error) {
+func ReadCommand(r *bufio.Reader) ([]string, error) {
 	for {
 		prefix, err := r.Peek(1)
 		if err != nil {
@@ -78,9 +78,9 @@ func readLength(r *bufio.Reader, prefix byte, maximum int) (int, error) {
 	return n, nil
 }
 
-func simple(s string) string  { return "+" + s + "\r\n" }
-func failure(s string) string { return "-ERR " + s + "\r\n" }
-func integer(n int64) string  { return fmt.Sprintf(":%d\r\n", n) }
-func bulk(s string) string    { return fmt.Sprintf("$%d\r\n%s\r\n", len(s), s) }
+func Simple(s string) string { return "+" + s + "\r\n" }
+func Error(s string) string  { return "-ERR " + s + "\r\n" }
+func Integer(n int64) string { return fmt.Sprintf(":%d\r\n", n) }
+func Bulk(s string) string   { return fmt.Sprintf("$%d\r\n%s\r\n", len(s), s) }
 
-const nullBulk = "$-1\r\n"
+const NullBulk = "$-1\r\n"

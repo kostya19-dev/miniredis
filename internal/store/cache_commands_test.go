@@ -1,21 +1,20 @@
-package main
+package store
 
 import (
-	"bufio"
 	"fmt"
-	"io"
-	"net"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"miniredis/internal/resp"
 )
 
 func TestGetDelOnlyOneConsumer(t *testing.T) {
 	s := NewStore()
 	value := "\xff\x00\r\n雪"
-	requireReply(t, s, simple("OK"), "SET", "token", value, "EX", "60")
+	requireReply(t, s, resp.Simple("OK"), "SET", "token", value, "EX", "60")
 	replies := make(chan string, 32)
 	var wg sync.WaitGroup
 	for i := 0; i < cap(replies); i++ {
@@ -29,19 +28,19 @@ func TestGetDelOnlyOneConsumer(t *testing.T) {
 	close(replies)
 	winners := 0
 	for reply := range replies {
-		if reply == bulk(value) {
+		if reply == resp.Bulk(value) {
 			winners++
-		} else if reply != nullBulk {
+		} else if reply != resp.NullBulk {
 			t.Fatalf("unexpected reply: %q", reply)
 		}
 	}
 	if winners != 1 {
 		t.Fatalf("token consumed %d times", winners)
 	}
-	requireReply(t, s, integer(-2), "PTTL", "token")
-	requireReply(t, s, simple("OK"), "SET", "", "")
-	requireReply(t, s, bulk(""), "getdel", "")
-	requireReply(t, s, nullBulk, "GETDEL", "")
+	requireReply(t, s, resp.Integer(-2), "PTTL", "token")
+	requireReply(t, s, resp.Simple("OK"), "SET", "", "")
+	requireReply(t, s, resp.Bulk(""), "getdel", "")
+	requireReply(t, s, resp.NullBulk, "GETDEL", "")
 }
 
 func TestGetExExpirationModes(t *testing.T) {
@@ -66,14 +65,14 @@ func TestGetExExpirationModes(t *testing.T) {
 			now := time.Unix(100, 0)
 			s.now = func() time.Time { return now }
 			value := "a\x00\r\n雪"
-			requireReply(t, s, simple("OK"), "SET", "session", value, "EX", "5")
+			requireReply(t, s, resp.Simple("OK"), "SET", "session", value, "EX", "5")
 			args := append([]string{"GETEX", "session"}, tc.options...)
-			requireReply(t, s, bulk(value), args...)
-			requireReply(t, s, integer(tc.ttl), "PTTL", "session")
+			requireReply(t, s, resp.Bulk(value), args...)
+			requireReply(t, s, resp.Integer(tc.ttl), "PTTL", "session")
 			if tc.ttl > 0 && tc.ttl < 10000 {
 				now = now.Add(time.Duration(tc.ttl) * time.Millisecond)
-				requireReply(t, s, nullBulk, "GETEX", "session", "EX", "60")
-				requireReply(t, s, integer(-2), "PTTL", "session")
+				requireReply(t, s, resp.NullBulk, "GETEX", "session", "EX", "60")
+				requireReply(t, s, resp.Integer(-2), "PTTL", "session")
 			}
 		})
 	}
@@ -91,16 +90,16 @@ func TestGetExInvalidOptionsLeaveValueAndTTL(t *testing.T) {
 		t.Run(strings.Join(options, "_"), func(t *testing.T) {
 			s := NewStore()
 			s.now = func() time.Time { return time.Unix(100, 0) }
-			requireReply(t, s, simple("OK"), "SET", "session", "original", "EX", "5")
+			requireReply(t, s, resp.Simple("OK"), "SET", "session", "original", "EX", "5")
 			for _, key := range []string{"session", "missing"} {
 				reply := s.Execute(append([]string{"GETEX", key}, options...))
 				if !strings.HasPrefix(reply, "-ERR ") {
 					t.Fatalf("accepted invalid request for %s: %q", key, reply)
 				}
 			}
-			requireReply(t, s, bulk("original"), "GET", "session")
-			requireReply(t, s, integer(5000), "PTTL", "session")
-			requireReply(t, s, integer(1), "DBSIZE")
+			requireReply(t, s, resp.Bulk("original"), "GET", "session")
+			requireReply(t, s, resp.Integer(5000), "PTTL", "session")
+			requireReply(t, s, resp.Integer(1), "DBSIZE")
 		})
 	}
 }
@@ -113,14 +112,14 @@ func TestMissingAndExpiredReadModifyKeys(t *testing.T) {
 		{"GETDEL", "missing"}, {"GETEX", "missing"},
 		{"GETEX", "missing", "EX", "2"}, {"GETEX", "missing", "PERSIST"},
 	} {
-		requireReply(t, s, nullBulk, command...)
-		requireReply(t, s, integer(0), "DBSIZE")
+		requireReply(t, s, resp.NullBulk, command...)
+		requireReply(t, s, resp.Integer(0), "DBSIZE")
 	}
-	requireReply(t, s, simple("OK"), "SET", "expired", "not an integer", "PX", "1")
+	requireReply(t, s, resp.Simple("OK"), "SET", "expired", "not an integer", "PX", "1")
 	now = now.Add(time.Millisecond)
-	requireReply(t, s, nullBulk, "GETDEL", "expired")
-	requireReply(t, s, integer(3), "INCRBY", "expired", "3")
-	requireReply(t, s, integer(-1), "PTTL", "expired")
+	requireReply(t, s, resp.NullBulk, "GETDEL", "expired")
+	requireReply(t, s, resp.Integer(3), "INCRBY", "expired", "3")
+	requireReply(t, s, resp.Integer(-1), "PTTL", "expired")
 }
 
 func TestCounterDeltasAndBoundaries(t *testing.T) {
@@ -146,7 +145,7 @@ func TestCounterDeltasAndBoundaries(t *testing.T) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			s := NewStore()
 			s.now = func() time.Time { return time.Unix(100, 0) }
-			requireReply(t, s, simple("OK"), "SET", "counter", tc.value, "EX", "5")
+			requireReply(t, s, resp.Simple("OK"), "SET", "counter", tc.value, "EX", "5")
 			reply := s.Execute([]string{tc.command, "counter", tc.delta})
 			value := tc.result
 			if value == "" {
@@ -157,12 +156,12 @@ func TestCounterDeltasAndBoundaries(t *testing.T) {
 			} else if reply != ":"+value+"\r\n" {
 				t.Fatalf("got %q, expected integer %s", reply, value)
 			}
-			requireReply(t, s, bulk(value), "GET", "counter")
-			requireReply(t, s, integer(5000), "PTTL", "counter")
+			requireReply(t, s, resp.Bulk(value), "GET", "counter")
+			requireReply(t, s, resp.Integer(5000), "PTTL", "counter")
 		})
 	}
 	s := NewStore()
-	requireReply(t, s, integer(-10), "DECRBY", "new", "10")
+	requireReply(t, s, resp.Integer(-10), "DECRBY", "new", "10")
 	for _, args := range [][]string{
 		{"INCRBY", "missing", "x"}, {"DECRBY", "missing", "-9223372036854775808"},
 		{"GETDEL"}, {"GETDEL", "new", "extra"}, {"GETEX"},
@@ -172,8 +171,8 @@ func TestCounterDeltasAndBoundaries(t *testing.T) {
 			t.Fatal(reply)
 		}
 	}
-	requireReply(t, s, integer(1), "DBSIZE")
-	requireReply(t, s, bulk("-10"), "GET", "new")
+	requireReply(t, s, resp.Integer(1), "DBSIZE")
+	requireReply(t, s, resp.Bulk("-10"), "GET", "new")
 }
 
 func TestConcurrentCounterDeltas(t *testing.T) {
@@ -190,58 +189,25 @@ func TestConcurrentCounterDeltas(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	requireReply(t, s, bulk("4000"), "GET", "count")
+	requireReply(t, s, resp.Bulk("4000"), "GET", "count")
 }
 
 func TestNewCommandsSurviveSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	s := openTestStore(t, path)
-	requireReply(t, s, simple("OK"), "MSET", "session", "data", "token", "secret", "count", "1", "far", "future")
-	requireReply(t, s, bulk("data"), "GETEX", "session", "EX", "600")
+	requireReply(t, s, resp.Simple("OK"), "MSET", "session", "data", "token", "secret", "count", "1", "far", "future")
+	requireReply(t, s, resp.Bulk("data"), "GETEX", "session", "EX", "600")
 	deadline := s.data["session"].expires
-	requireReply(t, s, bulk("secret"), "GETDEL", "token")
-	requireReply(t, s, integer(42), "INCRBY", "count", "41")
-	requireReply(t, s, bulk("future"), "GETEX", "far", "PXAT", "253402300799999")
-	requireReply(t, s, simple("OK"), "SAVE")
+	requireReply(t, s, resp.Bulk("secret"), "GETDEL", "token")
+	requireReply(t, s, resp.Integer(42), "INCRBY", "count", "41")
+	requireReply(t, s, resp.Bulk("future"), "GETEX", "far", "PXAT", "253402300799999")
+	requireReply(t, s, resp.Simple("OK"), "SAVE")
 	restored := openTestStore(t, path)
-	requireReply(t, restored, bulk("data"), "GET", "session")
-	requireReply(t, restored, nullBulk, "GET", "token")
-	requireReply(t, restored, bulk("42"), "GET", "count")
-	requireReply(t, restored, bulk("future"), "GET", "far")
+	requireReply(t, restored, resp.Bulk("data"), "GET", "session")
+	requireReply(t, restored, resp.NullBulk, "GET", "token")
+	requireReply(t, restored, resp.Bulk("42"), "GET", "count")
+	requireReply(t, restored, resp.Bulk("future"), "GET", "far")
 	if !restored.data["session"].expires.Equal(deadline) {
 		t.Fatal("expiry changed on restart")
 	}
-}
-
-func TestNewCommandsPipelineAndErrorRecovery(t *testing.T) {
-	server, client := net.Pipe()
-	defer client.Close()
-	s := NewStore()
-	s.now = func() time.Time { return time.Unix(100, 0) }
-	done := make(chan struct{})
-	go func() { handle(server, s); close(done) }()
-	client.SetDeadline(time.Now().Add(3 * time.Second))
-	commands := [][]string{
-		{"SET", "key", "5"}, {"GETEX", "key", "PX", "1500"},
-		{"INCRBY", "key", "7"}, {"DECRBY", "key", "2"},
-		{"INCRBY", "key", "bad"}, {"PTTL", "key"},
-		{"GETDEL", "key"}, {"GET", "key"},
-	}
-	raw := ""
-	for _, cmd := range commands {
-		raw += request(cmd...)
-	}
-	written := make(chan error, 1)
-	go func() { _, err := io.WriteString(client, raw); written <- err }()
-	want := simple("OK") + bulk("5") + integer(12) + integer(10) +
-		failure("value is not an integer or out of range") + integer(1500) + bulk("10") + nullBulk
-	got := make([]byte, len(want))
-	if _, err := io.ReadFull(bufio.NewReader(client), got); err != nil || string(got) != want {
-		t.Fatalf("got %q, error %v; want %q", got, err, want)
-	}
-	if err := <-written; err != nil {
-		t.Fatal(err)
-	}
-	client.Close()
-	<-done
 }

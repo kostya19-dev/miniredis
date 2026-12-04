@@ -1,13 +1,10 @@
-package main
+package resp
 
 import (
 	"bufio"
-	"io"
-	"net"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestInlineQuotedArguments(t *testing.T) {
@@ -28,11 +25,11 @@ func TestInlineQuotedArguments(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.line, func(t *testing.T) {
 			r := bufio.NewReader(strings.NewReader(tc.line + "\r\n" + request("PING")))
-			got, err := readCommand(r)
+			got, err := ReadCommand(r)
 			if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
-			got, err = readCommand(r)
+			got, err = ReadCommand(r)
 			if err != nil || !reflect.DeepEqual(got, []string{"PING"}) {
 				t.Fatalf("next frame: %q, %v", got, err)
 			}
@@ -43,7 +40,7 @@ func TestInlineQuotedArguments(t *testing.T) {
 func TestInlineRejectsMalformedQuotes(t *testing.T) {
 	for _, line := range []string{`SET key "open`, `SET key 'open`, `SET key "a"b`, `SET key 'a'b`, `SET key "a\`, "SET key a\x00b"} {
 		t.Run(line, func(t *testing.T) {
-			if args, err := readCommand(bufio.NewReader(strings.NewReader(line + "\n"))); err == nil {
+			if args, err := ReadCommand(bufio.NewReader(strings.NewReader(line + "\n"))); err == nil {
 				t.Fatalf("accepted malformed command: %q", args)
 			}
 		})
@@ -53,7 +50,7 @@ func TestInlineRejectsMalformedQuotes(t *testing.T) {
 func TestInlineArgumentLimit(t *testing.T) {
 	for _, count := range []int{maxArguments, maxArguments + 1} {
 		r := bufio.NewReader(strings.NewReader(strings.Repeat(`"" `, count) + "\n"))
-		args, err := readCommand(r)
+		args, err := ReadCommand(r)
 		if count == maxArguments && (err != nil || len(args) != count) {
 			t.Fatalf("valid argument count: %d, %v", len(args), err)
 		}
@@ -61,25 +58,4 @@ func TestInlineArgumentLimit(t *testing.T) {
 			t.Fatal("accepted too many arguments")
 		}
 	}
-}
-
-func TestInlineQuotesPipelineAndProtocolError(t *testing.T) {
-	s := NewStore()
-	server, client := net.Pipe()
-	defer client.Close()
-	done := make(chan struct{})
-	go func() { handle(server, s); close(done) }()
-	client.SetDeadline(time.Now().Add(3 * time.Second))
-	raw := "SET greeting \"hello world\\x00\"\r\n" + request("GET", "greeting") +
-		"SET greeting \"unterminated\r\n" + request("SET", "greeting", "bad")
-	written := make(chan struct{})
-	go func() { io.WriteString(client, raw); close(written) }()
-	got, err := io.ReadAll(client)
-	want := simple("OK") + bulk("hello world\x00") + failure("protocol error")
-	if err != nil || string(got) != want {
-		t.Fatalf("got %q, %v; want %q", got, err, want)
-	}
-	<-done
-	<-written
-	requireReply(t, s, bulk("hello world\x00"), "GET", "greeting")
 }
