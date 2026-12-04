@@ -31,3 +31,20 @@ func TestExpireAt(t *testing.T) {
 	}
 	requireReply(t, s, integer(-1), "TTL", "key")
 }
+
+func TestExpireTime(t *testing.T) {
+	s := NewStore()
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	requireReply(t, s, integer(-2), "EXPIRETIME", "missing")
+	requireReply(t, s, simple("OK"), "SET", "key", "value")
+	requireReply(t, s, integer(-1), "PEXPIRETIME", "key")
+	requireReply(t, s, integer(1), "PEXPIRE", "key", "1500")
+	requireReply(t, s, integer(1001), "EXPIRETIME", "key")
+	requireReply(t, s, integer(1001500), "PEXPIRETIME", "key")
+	now = now.Add(2 * time.Second)
+	requireReply(t, s, integer(-2), "EXPIRETIME", "key")
+	if got := s.Execute([]string{"EXPIRETIME"}); !strings.HasPrefix(got, "-ERR") {
+		t.Fatal(got)
+	}
+}

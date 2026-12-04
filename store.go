@@ -239,6 +239,20 @@ func (s *Store) Execute(args []string) string {
 			remaining = (remaining + 500) / 1000
 		}
 		return integer(remaining)
+	case "EXPIRETIME", "PEXPIRETIME":
+		if len(args) != 2 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		switch {
+		case !ok:
+			return integer(-2)
+		case e.expires.IsZero():
+			return integer(-1)
+		case cmd == "EXPIRETIME":
+			return integer(e.expires.Unix())
+		}
+		return integer(e.expires.UnixMilli())
 	case "PERSIST":
 		if len(args) != 2 {
 			return arity()
