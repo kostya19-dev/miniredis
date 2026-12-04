@@ -97,6 +97,17 @@ func (s *Store) Execute(args []string) string {
 		return bulk(args[1])
 	case "SET":
 		return s.set(args, now)
+	case "SETEX", "PSETEX":
+		return s.setex(args, cmd, now)
+	case "SETNX":
+		if len(args) != 3 {
+			return arity()
+		}
+		if _, ok := s.get(args[1], now); ok {
+			return integer(0)
+		}
+		s.data[args[1]] = entry{value: args[2]}
+		return integer(1)
 	case "MSET":
 		if len(args) < 3 || len(args)%2 != 1 {
 			return arity()
