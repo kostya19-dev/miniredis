@@ -183,6 +183,8 @@ func (s *Store) Execute(args []string) string {
 			return integer(0)
 		}
 		return integer(int64(len(e.value)))
+	case "GETRANGE":
+		return s.getrange(args, now)
 	case "APPEND":
 		if len(args) != 3 {
 			return arity()
