@@ -288,6 +288,12 @@ func (s *Store) Execute(args []string) string {
 			return arity()
 		}
 		return s.keys(args[1], now)
+	case "FLUSHDB", "FLUSHALL":
+		if len(args) > 2 || len(args) == 2 && !strings.EqualFold(args[1], "SYNC") && !strings.EqualFold(args[1], "ASYNC") {
+			return failure("syntax error")
+		}
+		clear(s.data)
+		return simple("OK")
 	case "DBSIZE":
 		if len(args) != 1 {
 			return arity()
