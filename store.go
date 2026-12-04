@@ -158,7 +158,7 @@ func (s *Store) Execute(args []string) string {
 			delete(s.data, args[1])
 		}
 		return bulk(e.value)
-	case "DEL", "EXISTS":
+	case "DEL", "UNLINK", "EXISTS":
 		if len(args) < 2 {
 			return arity()
 		}
@@ -166,7 +166,7 @@ func (s *Store) Execute(args []string) string {
 		for _, key := range args[1:] {
 			if _, ok := s.get(key, now); ok {
 				n++
-				if cmd == "DEL" {
+				if cmd != "EXISTS" {
 					delete(s.data, key)
 				}
 			}
@@ -193,6 +193,14 @@ func (s *Store) Execute(args []string) string {
 			return integer(1)
 		}
 		return simple("OK")
+	case "TYPE":
+		if len(args) != 2 {
+			return arity()
+		}
+		if _, ok := s.get(args[1], now); ok {
+			return simple("string")
+		}
+		return simple("none")
 	case "STRLEN":
 		if len(args) != 2 {
 			return arity()
