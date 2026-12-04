@@ -116,6 +116,19 @@ func (s *Store) Execute(args []string) string {
 			s.data[args[i]] = entry{value: args[i+1]}
 		}
 		return simple("OK")
+	case "MSETNX":
+		if len(args) < 3 || len(args)%2 != 1 {
+			return arity()
+		}
+		for i := 1; i < len(args); i += 2 {
+			if _, ok := s.get(args[i], now); ok {
+				return integer(0)
+			}
+		}
+		for i := 1; i < len(args); i += 2 {
+			s.data[args[i]] = entry{value: args[i+1]}
+		}
+		return integer(1)
 	case "MGET":
 		if len(args) < 2 {
 			return arity()
