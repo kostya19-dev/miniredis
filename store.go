@@ -283,6 +283,11 @@ func (s *Store) Execute(args []string) string {
 		e.expires = time.Time{}
 		s.data[args[1]] = e
 		return integer(1)
+	case "KEYS":
+		if len(args) != 2 {
+			return arity()
+		}
+		return s.keys(args[1], now)
 	case "DBSIZE":
 		if len(args) != 1 {
 			return arity()
