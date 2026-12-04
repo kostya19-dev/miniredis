@@ -174,6 +174,25 @@ func (s *Store) Execute(args []string) string {
 		return integer(n)
 	case "INCR", "DECR", "INCRBY", "DECRBY":
 		return s.increment(args, cmd, now)
+	case "RENAME", "RENAMENX":
+		if len(args) != 3 {
+			return arity()
+		}
+		e, ok := s.get(args[1], now)
+		if !ok {
+			return failure("no such key")
+		}
+		if cmd == "RENAMENX" {
+			if _, taken := s.get(args[2], now); taken {
+				return integer(0)
+			}
+		}
+		delete(s.data, args[1])
+		s.data[args[2]] = e
+		if cmd == "RENAMENX" {
+			return integer(1)
+		}
+		return simple("OK")
 	case "STRLEN":
 		if len(args) != 2 {
 			return arity()
