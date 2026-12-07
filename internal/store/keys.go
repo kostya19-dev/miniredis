@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -19,9 +18,9 @@ func (s *Store) keys(pattern string, now time.Time) string {
 	}
 	sort.Strings(matched)
 	var reply strings.Builder
-	fmt.Fprintf(&reply, "*%d\r\n", len(matched))
+	resp.WriteArray(&reply, len(matched))
 	for _, key := range matched {
-		reply.WriteString(resp.Bulk(key))
+		resp.WriteBulk(&reply, key)
 	}
 	return reply.String()
 }

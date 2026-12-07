@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"log"
 	"math"
 	"strconv"
@@ -138,11 +137,11 @@ func (s *Store) Execute(args []string) string {
 			return arity()
 		}
 		var result strings.Builder
-		fmt.Fprintf(&result, "*%d\r\n", len(args)-1)
+		resp.WriteArray(&result, len(args)-1)
 		for _, key := range args[1:] {
 			e, ok := s.get(key, now)
 			if ok {
-				result.WriteString(resp.Bulk(e.value))
+				resp.WriteBulk(&result, e.value)
 			} else {
 				result.WriteString(resp.NullBulk)
 			}

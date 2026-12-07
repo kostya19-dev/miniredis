@@ -3,9 +3,9 @@ package resp
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"io"
 	"strconv"
+	"strings"
 )
 
 const maxArguments = 1024
@@ -80,7 +80,35 @@ func readLength(r *bufio.Reader, prefix byte, maximum int) (int, error) {
 
 func Simple(s string) string { return "+" + s + "\r\n" }
 func Error(s string) string  { return "-ERR " + s + "\r\n" }
-func Integer(n int64) string { return fmt.Sprintf(":%d\r\n", n) }
-func Bulk(s string) string   { return fmt.Sprintf("$%d\r\n%s\r\n", len(s), s) }
+func Integer(n int64) string {
+	var b strings.Builder
+	b.Grow(24)
+	writeNumber(&b, ':', n)
+	return b.String()
+}
+
+func Bulk(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	WriteBulk(&b, s)
+	return b.String()
+}
+
+func WriteBulk(b *strings.Builder, s string) {
+	writeNumber(b, '$', int64(len(s)))
+	b.WriteString(s)
+	b.WriteString("\r\n")
+}
+
+func WriteArray(b *strings.Builder, n int) {
+	writeNumber(b, '*', int64(n))
+}
+
+func writeNumber(b *strings.Builder, prefix byte, n int64) {
+	var digits [20]byte
+	b.WriteByte(prefix)
+	b.Write(strconv.AppendInt(digits[:0], n, 10))
+	b.WriteString("\r\n")
+}
 
 const NullBulk = "$-1\r\n"
